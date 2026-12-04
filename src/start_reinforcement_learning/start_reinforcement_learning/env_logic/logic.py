@@ -1,25 +1,26 @@
 import rclpy
 from rclpy.node import Node
-from PIL import Image,ImageDraw
+from PIL import Image, ImageDraw
 import numpy as np
 import math
-from math import pi
 import time
 import os
 import pandas as pd
-from squaternion import Quaternion # type: ignore
+from squaternion import Quaternion  # type: ignore
 
-from geometry_msgs.msg import Twist, Point, Pose
+from geometry_msgs.msg import Twist
 from sensor_msgs.msg import LaserScan
 from nav_msgs.msg import Odometry
 
 from rclpy.qos import qos_profile_sensor_data
 
-from start_reinforcement_learning.env_logic.restart_environment import RestartEnvironment  # type: ignore
+from start_reinforcement_learning.env_logic.restart_environment import (
+    RestartEnvironment,
+)
 
 
 class Env():
-    def __init__(self, number_of_robots=3, map_number=1):
+    def __init__(self, number_of_robots=3, map_number=1, max_steps=500):
         self.number_of_robots = number_of_robots
         self.map_number = map_number
         self.restart_environment = RestartEnvironment(self.number_of_robots, self.map_number)
@@ -45,7 +46,8 @@ class Env():
         self.single_robot_ray_space = 36
         self.individual_robot_action_space = 2
         self.additional_observation_space_per_robot = 2
-        self.single_robot_observation_space = self.single_robot_ray_space + self.individual_robot_action_space + self.additional_observation_space_per_robot
+        self.single_robot_observation_space = self.single_robot_ray_space + \
+            self.individual_robot_action_space + self.additional_observation_space_per_robot
         self.total_robot_observation_space = []
 
         for _ in range(self.number_of_robots):
@@ -57,7 +59,7 @@ class Env():
         self.step_counter = 0
         self.reached_goal_counter = 0
         self.total_goal_counter = 0
-        self.MAX_STEPS = 500
+        self.MAX_STEPS = max_steps
 
         # 机器人属性列表
         self.current_angular_velocity = np.zeros(self.number_of_robots)
@@ -70,7 +72,6 @@ class Env():
         self.current_orientation_w = np.zeros(self.number_of_robots)
         self.current_observations = np.zeros(self.number_of_robots)
         self.distance = np.zeros(self.number_of_robots)
-        
 
         # 机器人速度约束
         self.max_linear_vel = 0.60
@@ -82,7 +83,6 @@ class Env():
         self.trajectories = {i: [] for i in range(self.number_of_robots)}
 
         # 创建一个文件夹用于保存评价参数
-        current_directory = os.path.dirname(__file__)
         self.folder_data_path = 'data'
         if not os.path.exists(self.folder_data_path):
             os.makedirs(self.folder_data_path)
@@ -127,17 +127,17 @@ class Env():
         self.Repeated_times = 50
 
         # 创建一个文件夹用于保存图片
-        current_directory = os.path.dirname(__file__)
         self.folder_image_path = 'image'
         if not os.path.exists(self.folder_image_path):
             os.makedirs(self.folder_image_path)
 
-    # 转换坐标系    
-    def x_tran(self,x):
+    # 转换坐标系
+    def x_tran(self, x):
         return int((x + 5) * self.mapfactor)
-    def y_tran(self,y):
-        return int((y)* -1 * self.mapfactor)
-    
+
+    def y_tran(self, y):
+        return int((y) * -1 * self.mapfactor)
+
     # 获取观测空间。
     def observation_space(self):
         return self.total_robot_observation_space
@@ -159,8 +159,8 @@ class Env():
     # 处理雷达数据
     def resize_lidar(self, scan):
         scan_range = []
-        ray_scan = np.empty(360 ,dtype=np.float32)
- 
+        ray_scan = np.empty(360, dtype=np.float32)
+
         # 调整扫描范围数据的大小，scan本身返回有关扫描的额外信息，scan.ranges只获取范围数据
         for i in range(len(scan.ranges)):
             if scan.ranges[i] == float('Inf'):
@@ -178,8 +178,8 @@ class Env():
         np_scan_range = np.empty(self.single_robot_observation_space, dtype=np.float32)
 
         for i in range(0, 36):
-            j = 10*i
-            min_value = min(ray_scan[j:j+10])
+            j = 10 * i
+            min_value = min(ray_scan[j:j + 10])
             np_scan_range[i] = min_value
 
         return np_scan_range
@@ -199,14 +199,14 @@ class Env():
         time.sleep(1)
 
     # 检查给定的扫描是否显示碰撞
-    def hasCollided(self, scan_range,robot_number):
+    def hasCollided(self, scan_range, robot_number):
         min_range = 0.35
         # 仅检查扫描结果，不包括速度
         if min_range > np.min(scan_range[:(self.single_robot_ray_space)]) > 0.0:
             self.collisions += 1
             return True
-        #msg = 'scan_all =' + str(scan_range)
-        #self.logger.log(msg)
+        # msg = 'scan_all =' + str(scan_range)
+        # self.logger.log(msg)
         return False
 
     # 检查当前机器人的位置是否到达目标
@@ -236,23 +236,26 @@ class Env():
     # 定义惩罚函数
     def calculate_penalty(self, count):
         return count
-      
+
     # 加入离目标的距离作为奖励
-    def getRewards(self,scan_range):
+    def getRewards(self, scan_range):
         robotRewards = []
-        startingReward = 0 # 初始奖励
+        startingReward = 0  # 初始奖励
         for i in range(self.number_of_robots):
-            
+
             min_laser = np.min(scan_range[i][:(self.single_robot_ray_space)])
             currentRewards = startingReward
 
-            r3 = lambda x: 1 - x if x < 1 else 0.0
-            currentRewards += self.velocityReward * (self.current_linear_velocity[i]  -
-                        abs(self.current_angular_velocity[i]) - r3(min_laser))/2
-            
+            def r3(x): return 1 - x if x < 1 else 0.0
+            velocity = self.current_linear_velocity[i] - abs(
+                self.current_angular_velocity[i])
+            currentRewards += self.velocityReward * (
+                velocity - r3(min_laser)) / 2
+
             self.velocityRewards += currentRewards
 
-            currentRewards_ = self. distanceReward * (self.distance[i] - self.calculate_goal_distance(i))
+            currentRewards_ = self. distanceReward * \
+                (self.distance[i] - self.calculate_goal_distance(i))
 
             self.distanceRewards += currentRewards_
 
@@ -260,11 +263,11 @@ class Env():
 
             # 清除异常值
             if currentRewards >= 1 or currentRewards <= -1:
-                currentRewards = 0    
-            
+                currentRewards = 0
+
             robotRewards.append(currentRewards)
             self.distance[i] = self.calculate_goal_distance(i)
-        #self.logger.log(str(robotRewards))
+        # self.logger.log(str(robotRewards))
         return robotRewards
 
     # 将数组列表转换为字典
@@ -302,11 +305,9 @@ class Env():
             self.current_orientation_z[i] = odom_data.pose.pose.orientation.z
             self.current_orientation_w[i] = odom_data.pose.pose.orientation.w
 
-
-
-
     # 获取目标与机器人的距离
-    def  calculate_goal_distance(self, robot_index):
+
+    def calculate_goal_distance(self, robot_index):
         distance = round(math.hypot(
             self.current_goal_location[0] - self.current_pose_x[robot_index],
             self.current_goal_location[1] - self.current_pose_y[robot_index]), 5)
@@ -319,10 +320,10 @@ class Env():
             self.current_orientation_x[robot_index],
             self.current_orientation_y[robot_index],
             self.current_orientation_z[robot_index],
-            )
+        )
         euler = quaternion.to_euler(degrees=False)
         angle = round(euler[2], 4)
-        skew_x = self.current_goal_location[0]- self.current_pose_x[robot_index]
+        skew_x = self.current_goal_location[0] - self.current_pose_x[robot_index]
         skew_y = self.current_goal_location[1] - self.current_pose_y[robot_index]
         dot = skew_x * 1 + skew_y * 0
         mag1 = math.sqrt(math.pow(skew_x, 2) + math.pow(skew_y, 2))
@@ -368,7 +369,9 @@ class Env():
                 df.to_excel(writer, index=False, sheet_name='Simulation Data')
         else:
             # 文件存在，追加数据
-            with pd.ExcelWriter(self.excel_path, mode='a', engine='openpyxl', if_sheet_exists='overlay') as writer:
+            with pd.ExcelWriter(
+                    self.excel_path, mode='a', engine='openpyxl',
+                    if_sheet_exists='overlay') as writer:
                 workbook = writer.book
                 if 'Simulation Data' in workbook.sheetnames:
                     # 获取工作表对象
@@ -381,7 +384,12 @@ class Env():
                     write_header = True
 
                 # 追加数据到指定工作表，从计算出的行数开始
-                df.to_excel(writer, index=False, sheet_name='Simulation Data', startrow=startrow, header=write_header)
+                df.to_excel(
+                    writer,
+                    index=False,
+                    sheet_name='Simulation Data',
+                    startrow=startrow,
+                    header=write_header)
 
     # 步进环境
     def step(self, action):
@@ -403,14 +411,13 @@ class Env():
                         # 检查坐标是否在地图范围内
                         if 0 <= covermap_x < self.map_x and 0 <= covermap_y < self.map_y:
                             self.covermap[covermap_y, covermap_x] = 1
-        
+
         # 记录轨迹
         for i in range(self.number_of_robots):
             x = self.current_pose_x[i]
             y = self.current_pose_y[i]
             if -5 <= x <= 5 and -10 <= y <= 0:
                 self.trajectories[i].append((x, y))
-
 
         truncated = [False] * self.number_of_robots
         dones = [False] * self.number_of_robots
@@ -428,7 +435,7 @@ class Env():
             scan_range = self.resize_lidar(data)
             robot_scans.append(scan_range)
         # 如果达到最大步数，则返回truncated为True
-        if self.step_counter + 1 > self.MAX_STEPS:
+        if self.step_counter + 1 >= self.MAX_STEPS:
             truncated = [True] * self.number_of_robots
             rewards = self.getRewards(robot_scans)
             self.end_of_episode_functions(robot_scans)
@@ -438,7 +445,7 @@ class Env():
         collided = np.full(self.number_of_robots, False)
         reachedGoal = np.full(self.number_of_robots, False)
         for i in range(self.number_of_robots):
-            collided[i] = self.hasCollided(robot_scans[i], i) 
+            collided[i] = self.hasCollided(robot_scans[i], i)
             reachedGoal[i] = self.hasReachedGoal(robot_scans[i], i)
         # 检查是机器人都到达目标
         if any(reachedGoal):
@@ -487,7 +494,6 @@ class Env():
             chosen_linear_action = action[name][0]
             chosen_angular_action = action[name][1]
 
-            
             # chosen_angular_action为-1到1的量
             if chosen_linear_action == 2:
                 self.current_linear_velocity[i] += 0.02
@@ -495,7 +501,7 @@ class Env():
                 self.current_linear_velocity[i] += 0.0
             if chosen_linear_action == 0:
                 self.current_linear_velocity[i] -= 0.02
-                
+
             self.current_angular_velocity[i] = chosen_angular_action
 
             cmd_vel_publisher = self.cmd_vel_publisher_list[i]
@@ -514,7 +520,7 @@ class Env():
         rewards = self.getRewards(robot_scans)
         dones = [False] * self.number_of_robots
         self.updateRobotPosition()
-        
+
         # 将速度添加到观测空间的末尾
         self.addVelocitiesToObs(robot_scans)
         self.step_counter += 1
@@ -535,7 +541,7 @@ class Env():
             'Steps': self.steps,
             'Goals Reached': self.goals,
             'velocityRewards': round(self.velocityRewards, 4),
-            'distanceRewards':round(self.distanceRewards, 4)
+            'distanceRewards': round(self.distanceRewards, 4)
         }
         new_df = pd.DataFrame([new_record])
         self.append_to_excel(new_df)
@@ -553,18 +559,24 @@ class Env():
                 else:
                     pixels[x, y] = (246, 251, 239)  # 设置未覆盖的区域
 
-        draw = ImageDraw.Draw(img) 
+        draw = ImageDraw.Draw(img)
 
         # 绘制障碍物位置
         if self.episode >= 1:
-            cylinker_x = [-2,0,3]
-            cylinker_y = [-2,-5,-7]
-            for i in range (len(cylinker_x)):
+            cylinker_x = [-2, 0, 3]
+            cylinker_y = [-2, -5, -7]
+            for i in range(len(cylinker_x)):
                 cylinker_x[i] = self.x_tran(cylinker_x[i])
                 cylinker_y[i] = self.y_tran(cylinker_y[i])
                 r = 0.5 * self.mapfactor
-                draw.ellipse((cylinker_x[i] - r, cylinker_y[i] - r, cylinker_x[i]  + r, cylinker_y[i] + r), outline='black', width=2000)     
-        
+                draw.ellipse(
+                    (cylinker_x[i] - r,
+                     cylinker_y[i] - r,
+                        cylinker_x[i] + r,
+                        cylinker_y[i] + r),
+                    outline='black',
+                    width=2000)
+
         # 绘制目标位置
         if self.episode >= 1:
             goal_x = self.current_goal_location[0]
@@ -572,7 +584,13 @@ class Env():
             goal_x = self.x_tran(goal_x)
             goal_y = self.y_tran(goal_y)
             r = self.coveragerad * self.mapfactor
-            draw.ellipse((goal_x - r, goal_y - r, goal_x  + r, goal_y + r), outline='orange', width=2000)       
+            draw.ellipse(
+                (goal_x - r,
+                 goal_y - r,
+                 goal_x + r,
+                 goal_y + r),
+                outline='orange',
+                width=2000)
 
         # 在图像上绘制轨迹
         colors = ['red', 'green', 'blue']
@@ -584,9 +602,9 @@ class Env():
 
                 x1 = self.x_tran(x1)
                 x2 = self.x_tran(x2)
-                y1= self.y_tran(y1)
-                y2= self.y_tran(y2)
-                
+                y1 = self.y_tran(y1)
+                y2 = self.y_tran(y2)
+
                 draw.line((x1, y1, x2, y2), fill=colors[i], width=2)
             if trajectory:
                 # 标注起始位置
@@ -594,9 +612,14 @@ class Env():
                 x_start = self.x_tran(x_start)
                 y_start = self.y_tran(y_start)
 
-                draw.ellipse((x_start - 15, y_start - 15, x_start + 15, y_start + 15), outline=colors[i], width=100)
+                draw.ellipse(
+                    (x_start - 15,
+                     y_start - 15,
+                     x_start + 15,
+                     y_start + 15),
+                    outline=colors[i],
+                    width=100)
 
-        
         # img.show()  # 显示图像
 
         # 设置图像保存路径
@@ -633,7 +656,8 @@ class Env():
         # 如果机器人达到目标的次数超过50次，则更改目标位置
         if self.reached_goal_counter > 50:
             # time.sleep(2)
-            msg = 'Found Goal, The robots have found the goal: ' + str(self.total_goal_counter) + ' times'
+            msg = 'Found Goal, The robots have found the goal: ' + \
+                str(self.total_goal_counter) + ' times'
             self.logger.log(msg)
 
             self.current_goal_location = self.restart_environment.move_goal()
@@ -670,16 +694,18 @@ class Env():
             robot_observations['robot' + str(i)] = val
 
         # 重置机器人距离
-        self.distance = [10,10,10]
-        
+        self.distance = np.array([
+            self.calculate_goal_distance(i) for i in range(self.number_of_robots)
+        ])
+
         return robot_observations
 
 
 # 发布速度指令的类
 class PublishCMD_VEL(Node):
     def __init__(self, robot_number):
-        super().__init__('PublishCMD_VEL'+str(robot_number))
-        topic_name = "/my_bot"+str(robot_number)+"/cmd_vel"
+        super().__init__('PublishCMD_VEL' + str(robot_number))
+        topic_name = "/my_bot" + str(robot_number) + "/cmd_vel"
 
         self.cmd_vel_publisher = self.create_publisher(
             Twist, topic_name, 10)
@@ -689,10 +715,12 @@ class PublishCMD_VEL(Node):
         self.cmd_vel_publisher.publish(self.cmd_vel)
 
 # 读取里程计数据的类
+
+
 class ReadOdom(Node):
     def __init__(self, robot_number):
-        super().__init__('ReadOdom'+str(robot_number))
-        topic_name = "/my_bot"+str(robot_number)+"/odom"
+        super().__init__('ReadOdom' + str(robot_number))
+        topic_name = "/my_bot" + str(robot_number) + "/odom"
         self.subscriber = self.create_subscription(
             Odometry, topic_name, self.odom_callback, 10)
         self.odom = None
@@ -701,10 +729,12 @@ class ReadOdom(Node):
         self.odom = data
 
 # 读取激光扫描数据的类
+
+
 class ReadScan(Node):
     def __init__(self, robot_number):
-        super().__init__('ReadScan'+str(robot_number))
-        topic_name = "/my_bot"+str(robot_number)+"/scan"
+        super().__init__('ReadScan' + str(robot_number))
+        topic_name = "/my_bot" + str(robot_number) + "/scan"
         self.subscriber = self.create_subscription(LaserScan, topic_name, self.scan_callback,
                                                    qos_profile=qos_profile_sensor_data)
         self.scan = None
@@ -713,14 +743,11 @@ class ReadScan(Node):
         self.scan = data
 
 # 发布消息的类
+
+
 class Logger(Node):
     def __init__(self):
         super().__init__('logger')
-        
+
     def log(self, string):
         self.get_logger().info(string)
-
-
-        
-
-

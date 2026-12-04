@@ -5,24 +5,22 @@ import torch.nn.functional as F
 import torch.optim as optim
 
 # Critic网络定义
+
+
 class CriticNetwork(nn.Module):
     def __init__(self, beta, input_dims, fc1_dims, fc2_dims,
                  n_agents, n_actions, name, chkpt_dir):
         super(CriticNetwork, self).__init__()
         self.chkpt_file = os.path.join(chkpt_dir, name)
 
-        fc3_dims = 256
+        # 定义Critic网络层
 
-        # 定义两个Critic网络的层
-
-        self.fc1 = nn.Linear(input_dims + n_agents*n_actions, fc1_dims)
+        self.fc1 = nn.Linear(input_dims + n_agents * n_actions, fc1_dims)
         self.fc2 = nn.Linear(fc1_dims, fc2_dims)
         self.q = nn.Linear(fc2_dims, 1)
         # 添加注意力层
-        #self.attention_3 = AttentionLayer(fc2_dims,fc2_dims)
-        #self.layer_4 = nn.Linear(fc3_dims, 1)
-
-        
+        # self.attention_3 = AttentionLayer(fc2_dims,fc2_dims)
+        # self.layer_4 = nn.Linear(256, 1)
 
         """
         self.layer_5 = nn.Linear(input_dims, fc1_dims)
@@ -33,7 +31,6 @@ class CriticNetwork(nn.Module):
         self.layer_8 = nn.Linear(fc2_dims, 1)
         #self.layer_8 = nn.Linear(fc3_dims, 1)
         """
-
 
         # 定义优化器
         self.optimizer = optim.Adam(self.parameters(), lr=beta)
@@ -64,25 +61,26 @@ class CriticNetwork(nn.Module):
 
     # 保存模型检查点
     def save_checkpoint(self):
+        os.makedirs(os.path.dirname(self.chkpt_file), exist_ok=True)
         T.save(self.state_dict(), self.chkpt_file)
 
     # 加载模型检查点
     def load_checkpoint(self):
-        self.load_state_dict(T.load(self.chkpt_file))
+        self.load_state_dict(T.load(self.chkpt_file, map_location=self.device))
 
 # Actor网络定义
+
+
 class ActorNetwork(nn.Module):
     def __init__(self, alpha, input_dims, fc1_dims, fc2_dims,
                  n_actions, name, chkpt_dir):
         super(ActorNetwork, self).__init__()
-        
-        fc3_dims = 256
-        
+
         self.chkpt_file = os.path.join(chkpt_dir, name)
 
         # 定义Actor网络的层
         # 添加注意力层
-        # self.attention = AttentionLayer(input_dims,fc3_dims)
+        # self.attention = AttentionLayer(input_dims, 256)
         self.layer_1 = nn.Linear(input_dims, fc1_dims)
         self.layer_2 = nn.Linear(fc1_dims, fc2_dims)
         self.layer_3 = nn.Linear(fc2_dims, n_actions)
@@ -99,7 +97,7 @@ class ActorNetwork(nn.Module):
 
     # 前向传播函数，返回动作
     def forward(self, s):
-        #s = self.attention(s)
+        # s = self.attention(s)
         s = F.relu(self.layer_1(s))
         s = F.relu(self.layer_2(s))
         a = self.layer_3(s)
@@ -108,13 +106,16 @@ class ActorNetwork(nn.Module):
 
     # 保存模型检查点
     def save_checkpoint(self):
+        os.makedirs(os.path.dirname(self.chkpt_file), exist_ok=True)
         T.save(self.state_dict(), self.chkpt_file)
 
     # 加载模型检查点
     def load_checkpoint(self):
-        self.load_state_dict(T.load(self.chkpt_file))
+        self.load_state_dict(T.load(self.chkpt_file, map_location=self.device))
 
 # 引入注意力层
+
+
 class AttentionLayer(nn.Module):
     def __init__(self, input_dim, hidden_dim):
         super(AttentionLayer, self).__init__()
@@ -153,5 +154,3 @@ class AttentionLayer(nn.Module):
         attention_output = attention_weights @ V
 
         return attention_output
-
-

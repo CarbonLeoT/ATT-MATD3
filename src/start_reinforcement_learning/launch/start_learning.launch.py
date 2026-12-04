@@ -1,40 +1,36 @@
-import os
-from launch import LaunchDescription, actions
-from launch.actions import IncludeLaunchDescription, DeclareLaunchArgument, OpaqueFunction
-from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, TextSubstitution
-from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-def generate_launch_description():
-    # Define launch parameters
-    map_number_arg = DeclareLaunchArgument(
-        'map_number',
-        default_value='1',
-        description='The map number show env logic can configure goal locations and respawn locations'
-    )
-    robot_number_arg = DeclareLaunchArgument(
-        'robot_number',
-        default_value='3',
-        description='Number of robots the model will train'
-    )
 
-    # Create the node
+def generate_launch_description():
+    defaults = {
+        'map_number': '1',
+        'robot_number': '3',
+        'evaluate': 'false',
+        'num_episodes': '3000',
+        'max_steps': '500',
+        'batch_size': '2000',
+        'buffer_size': '1000000',
+        'seed': '0',
+        'learning_interval': '100',
+        'save_interval': '10',
+        'time_delta': '0.3',
+        'checkpoint_dir': 'data/models/maddpg',
+        'log_dir': 'data/tensor',
+    }
+    declarations = [
+        DeclareLaunchArgument(name, default_value=default)
+        for name, default in defaults.items()
+    ]
     maddpg_node = Node(
         package='start_reinforcement_learning',
         executable='run_maddpg',
-        namespace='maddpg_ns',
         name='maddpg_node',
         parameters=[
-            {'map_number': LaunchConfiguration('map_number')},
-            {'robot_number': LaunchConfiguration('robot_number')}
-        ]
-        
+            {name: LaunchConfiguration(name) for name in defaults}
+        ],
+        output='screen',
     )
-    
-    return LaunchDescription([
-        map_number_arg,
-        robot_number_arg,
-        maddpg_node
-    ])
-
+    return LaunchDescription(declarations + [maddpg_node])

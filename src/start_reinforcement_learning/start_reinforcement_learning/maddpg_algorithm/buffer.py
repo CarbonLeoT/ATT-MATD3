@@ -73,7 +73,7 @@ class MultiAgentReplayBuffer:
             actions.append(self.actor_action_memory[agent_idx][batch])
 
         return actor_states, states, actions, rewards, \
-               actor_new_states, states_, terminal
+            actor_new_states, states_, terminal
 
     # 检查在学习开始之前是否已经存储了足够的样本
     def ready(self):

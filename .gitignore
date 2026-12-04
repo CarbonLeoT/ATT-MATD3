@@ -1,0 +1,12 @@
+.venv/
+.deps/
+build/
+install/
+log/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/
+image/
+*.pt
+*.pth
