@@ -55,9 +55,13 @@ GPU 完整训练可使用以下配置；`gradient_updates` 控制每个学习周
 ```bash
 ros2 launch start_reinforcement_learning start_learning.launch.py \
   map_number:=1 robot_number:=3 num_episodes:=3000 max_steps:=500 \
-  batch_size:=8192 buffer_size:=200000 learning_interval:=10 \
-  gradient_updates:=4 save_interval:=50 time_delta:=0.0 \
-  checkpoint_dir:=data/models/full_3000 log_dir:=data/tensor/full_3000
+  batch_size:=256 buffer_size:=200000 learning_interval:=1 \
+  gradient_updates:=1 save_interval:=50 time_delta:=0.0 \
+  actor_lr:=0.001 critic_lr:=0.001 gamma:=0.99 tau:=0.005 \
+  checkpoint_dir:=data/models/maddpg_fixed_3000 \
+  log_dir:=data/tensor/maddpg_fixed_3000 \
+  record_dir:=data/records/maddpg_fixed_3000 \
+  image_dir:=data/images/maddpg_fixed_3000
 ```
 
 启动独立评测前重新启动仿真，然后运行：

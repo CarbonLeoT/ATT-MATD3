@@ -201,7 +201,7 @@ class RestartEnvironment():
             self.map_safe_spots = map2_safe_spots
             self.selected_goal_poses = map2_random_goal_poses
 
-        self.goal_pose_index = np.random.choice(4)
+        self.goal_pose_index = np.random.choice(len(self.selected_goal_poses))
         # Initial selected goal location
         self.current_goal_pose = self.selected_goal_poses[self.goal_pose_index]
 
@@ -212,7 +212,7 @@ class RestartEnvironment():
         # Randomly pick a different pose for the goal ---- Honestly this is messy but
         current_index = self.goal_pose_index
         while current_index == self.goal_pose_index:
-            current_index = np.random.choice(4)
+            current_index = np.random.choice(len(self.selected_goal_poses))
         self.goal_pose_index = current_index
 
         self.current_goal_pose = self.selected_goal_poses[self.goal_pose_index]
@@ -236,7 +236,12 @@ class RestartEnvironment():
 
         spawn_request.initial_pose = self.current_goal_pose
 
-        spawn_goal.send_request(spawn_request)
+        try:
+            spawn_goal.send_request(spawn_request)
+        except RuntimeError as error:
+            if 'already exists' not in str(error):
+                raise
+            self.set_model_pose.send_request('goal_box', self.current_goal_pose)
         return (self.current_goal_pose.position.x, self.current_goal_pose.position.y)
 
     # Not currently used

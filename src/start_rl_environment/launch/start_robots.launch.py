@@ -10,9 +10,10 @@ from simple_launch import SimpleLauncher
 sl = SimpleLauncher()
 sl.declare_arg('map_number', default_value=1)
 sl.declare_arg('robot_number', default_value=3)
+sl.declare_arg('seed', default_value=0)
 
 
-def gen_robot_list(number_of_robots, map_number):
+def gen_robot_list(number_of_robots, map_number, seed=0):
     map1_locations = [
         [-0.6, -8, math.pi / 4],
         [1.8, -8, 3 * math.pi / 4],
@@ -32,7 +33,7 @@ def gen_robot_list(number_of_robots, map_number):
         [1.53, -9.9, 3 * math.pi / 4],
     ]
     locations = map1_locations if map_number == 1 else map2_locations
-    indices = np.random.choice(
+    indices = np.random.default_rng(seed).choice(
         len(locations), number_of_robots, replace=False)
 
     robots = []
@@ -55,7 +56,7 @@ def launch_setup():
     xacro_file = os.path.join(
         package_path, 'description', 'robot.urdf.xacro')
     robots = gen_robot_list(
-        sl.arg('robot_number'), sl.arg('map_number'))
+        sl.arg('robot_number'), sl.arg('map_number'), sl.arg('seed'))
 
     for robot in robots:
         sl.include(

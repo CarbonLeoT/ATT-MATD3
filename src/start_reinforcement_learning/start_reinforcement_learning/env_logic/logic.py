@@ -20,7 +20,8 @@ from start_reinforcement_learning.env_logic.restart_environment import (
 
 
 class Env():
-    def __init__(self, number_of_robots=3, map_number=1, max_steps=500):
+    def __init__(self, number_of_robots=3, map_number=1, max_steps=500,
+                 data_dir='data', image_dir='image'):
         self.number_of_robots = number_of_robots
         self.map_number = map_number
         self.restart_environment = RestartEnvironment(self.number_of_robots, self.map_number)
@@ -75,15 +76,15 @@ class Env():
 
         # 机器人速度约束
         self.max_linear_vel = 0.60
-        self.min_linear_vel = 0.15
-        self.max_angular_vel = 0.25
-        self.min_angular_vel = -0.25
+        self.min_linear_vel = 0.0
+        self.max_angular_vel = 1.0
+        self.min_angular_vel = -1.0
 
         # 轨迹列表
         self.trajectories = {i: [] for i in range(self.number_of_robots)}
 
         # 创建一个文件夹用于保存评价参数
-        self.folder_data_path = 'data'
+        self.folder_data_path = data_dir
         if not os.path.exists(self.folder_data_path):
             os.makedirs(self.folder_data_path)
         self.excel_path = os.path.join(self.folder_data_path, "simulation_records.xlsx")
@@ -127,7 +128,7 @@ class Env():
         self.Repeated_times = 50
 
         # 创建一个文件夹用于保存图片
-        self.folder_image_path = 'image'
+        self.folder_image_path = image_dir
         if not os.path.exists(self.folder_image_path):
             os.makedirs(self.folder_image_path)
 
@@ -158,31 +159,22 @@ class Env():
 
     # 处理雷达数据
     def resize_lidar(self, scan):
-        scan_range = []
-        ray_scan = np.empty(360, dtype=np.float32)
-
-        # 调整扫描范围数据的大小，scan本身返回有关扫描的额外信息，scan.ranges只获取范围数据
-        for i in range(len(scan.ranges)):
-            if scan.ranges[i] == float('Inf'):
-                scan_range.append(3.5)
-                ray_scan[i] = 3.5
-            elif np.isnan(scan.ranges[i]):
-                scan_range.append(0)
-                ray_scan[i] = 0
-                print('broken')
-            else:
-                scan_range.append(scan.ranges[i])
-                ray_scan[i] = scan.ranges[i]
-
-        # 将360度数据降维到36个维度
-        np_scan_range = np.empty(self.single_robot_observation_space, dtype=np.float32)
-
-        for i in range(0, 36):
-            j = 10 * i
-            min_value = min(ray_scan[j:j + 10])
-            np_scan_range[i] = min_value
-
-        return np_scan_range
+        ray_scan = np.asarray(scan.ranges, dtype=np.float32)
+        expected_size = self.single_robot_ray_space * 10
+        if ray_scan.size != expected_size:
+            raise ValueError(
+                f'Expected {expected_size} lidar rays, got {ray_scan.size}')
+        range_max = float(scan.range_max)
+        if not np.isfinite(range_max) or range_max <= 0:
+            range_max = 3.5
+        ray_scan = np.nan_to_num(
+            ray_scan, nan=0.0, posinf=range_max, neginf=0.0)
+        ray_scan = np.clip(ray_scan, 0.0, range_max)
+        observation = np.zeros(
+            self.single_robot_observation_space, dtype=np.float32)
+        observation[:self.single_robot_ray_space] = ray_scan.reshape(
+            self.single_robot_ray_space, 10).min(axis=1)
+        return observation
 
     # 重置所有机器人的速度，在环境重置后调用此函数
     def reset_cmd_vel(self):
@@ -261,9 +253,7 @@ class Env():
 
             currentRewards = round(currentRewards + currentRewards_, 5)
 
-            # 清除异常值
-            if currentRewards >= 1 or currentRewards <= -1:
-                currentRewards = 0
+            currentRewards = float(np.clip(currentRewards, -1.0, 1.0))
 
             robotRewards.append(currentRewards)
             self.distance[i] = self.calculate_goal_distance(i)
@@ -277,7 +267,6 @@ class Env():
         robot_rewards = {}
         robot_dones = {}
         robot_truncated = {}
-        info = {}
         for i, val in enumerate(robotScans):
             robot_observations['robot' + str(i)] = val
         for i, val in enumerate(robotRewards):
@@ -290,20 +279,56 @@ class Env():
         # self.logger.log(msg)
         return robot_observations, robot_rewards, robot_dones, robot_truncated, info
 
+    @staticmethod
+    def message_stamp(message):
+        if message is None:
+            return None
+        return message.header.stamp.sec, message.header.stamp.nanosec
+
+    def wait_for_message(self, subscriber, attribute, previous_stamp=None):
+        deadline = time.monotonic() + 10.0
+        while True:
+            message = getattr(subscriber, attribute)
+            stamp = self.message_stamp(message)
+            if message is not None and (
+                    previous_stamp is None or stamp > previous_stamp):
+                return message
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f'Timed out waiting for fresh {attribute} message')
+            rclpy.spin_once(subscriber, timeout_sec=0.1)
+
+    def drain_subscriber(self, subscriber, attribute):
+        while True:
+            previous_stamp = self.message_stamp(getattr(subscriber, attribute))
+            rclpy.spin_once(subscriber, timeout_sec=0)
+            current_stamp = self.message_stamp(getattr(subscriber, attribute))
+            if current_stamp == previous_stamp:
+                return
+
     # 更新包含机器人位置和朝向的变量
-    def updateRobotPosition(self):
+    def updateRobotPosition(self, previous_stamps=None):
         for i in range(self.number_of_robots):
-            odom_data = None
             odom_subscriber = self.odometry_subscriber_list[i]
-            while odom_data is None:
-                rclpy.spin_once(odom_subscriber)
-                odom_data = odom_subscriber.odom
+            previous_stamp = None if previous_stamps is None else previous_stamps[i]
+            odom_data = self.wait_for_message(
+                odom_subscriber, 'odom', previous_stamp)
             self.current_pose_x[i] = odom_data.pose.pose.position.x
             self.current_pose_y[i] = odom_data.pose.pose.position.y
             self.current_orientation_x[i] = odom_data.pose.pose.orientation.x
             self.current_orientation_y[i] = odom_data.pose.pose.orientation.y
             self.current_orientation_z[i] = odom_data.pose.pose.orientation.z
             self.current_orientation_w[i] = odom_data.pose.pose.orientation.w
+
+    def read_robot_scans(self, previous_stamps=None):
+        robot_scans = []
+        for i in range(self.number_of_robots):
+            scan_subscriber = self.scan_subscriber_list[i]
+            previous_stamp = None if previous_stamps is None else previous_stamps[i]
+            data = self.wait_for_message(
+                scan_subscriber, 'scan', previous_stamp)
+            robot_scans.append(self.resize_lidar(data))
+        return robot_scans
 
     # 获取目标与机器人的距离
 
@@ -325,21 +350,8 @@ class Env():
         angle = round(euler[2], 4)
         skew_x = self.current_goal_location[0] - self.current_pose_x[robot_index]
         skew_y = self.current_goal_location[1] - self.current_pose_y[robot_index]
-        dot = skew_x * 1 + skew_y * 0
-        mag1 = math.sqrt(math.pow(skew_x, 2) + math.pow(skew_y, 2))
-        mag2 = math.sqrt(math.pow(1, 2) + math.pow(0, 2))
-        beta = math.acos(dot / (mag1 * mag2))
-        if skew_y < 0:
-            if skew_x < 0:
-                beta = -beta
-            else:
-                beta = 0 - beta
-        theta = beta - angle
-        if theta > np.pi:
-            theta = theta - 2 * np.pi
-        if theta < -np.pi:
-            theta = theta + 2 * np.pi
-        return theta
+        target_angle = math.atan2(skew_y, skew_x)
+        return (target_angle - angle + np.pi) % (2 * np.pi) - np.pi
 
     # 添加信息到观测空间
     def addVelocitiesToObs(self, scans):
@@ -354,11 +366,8 @@ class Env():
         return scans
 
     def end_of_episode_functions(self, robot_scans):
-        # 快速更新机器人的位置变量，然后重置速度
-        self.updateRobotPosition()
-        self.reset_cmd_vel()
-        # 将速度添加到观测空间的末尾
         self.addVelocitiesToObs(robot_scans)
+        self.reset_cmd_vel()
 
     # 写入excel数据
     def append_to_excel(self, df):
@@ -393,139 +402,92 @@ class Env():
 
     # 步进环境
     def step(self, action):
-        self.updateRobotPosition()
+        for subscriber in self.odometry_subscriber_list:
+            self.drain_subscriber(subscriber, 'odom')
+        for subscriber in self.scan_subscriber_list:
+            self.drain_subscriber(subscriber, 'scan')
+        odom_stamps = [
+            self.message_stamp(subscriber.odom)
+            for subscriber in self.odometry_subscriber_list
+        ]
+        scan_stamps = [
+            self.message_stamp(subscriber.scan)
+            for subscriber in self.scan_subscriber_list
+        ]
 
-        # 进行覆盖
+        for i in range(self.number_of_robots):
+            name = 'robot' + str(i)
+            chosen_linear_action = float(np.clip(action[name][0], -1.0, 1.0))
+            chosen_angular_action = float(np.clip(action[name][1], -1.0, 1.0))
+            self.current_linear_velocity[i] += 0.02 * chosen_linear_action
+            self.current_angular_velocity[i] = chosen_angular_action
+            self.current_linear_velocity[i] = np.clip(
+                self.current_linear_velocity[i],
+                self.min_linear_vel, self.max_linear_vel)
+            self.current_angular_velocity[i] = np.clip(
+                self.current_angular_velocity[i],
+                self.min_angular_vel, self.max_angular_vel)
+
+            desired_vel_cmd = Twist()
+            desired_vel_cmd.linear.x = float(self.current_linear_velocity[i])
+            desired_vel_cmd.angular.z = float(self.current_angular_velocity[i])
+            cmd_vel_publisher = self.cmd_vel_publisher_list[i]
+            cmd_vel_publisher.cmd_vel = desired_vel_cmd
+            cmd_vel_publisher.pub_vel()
+
+        self.updateRobotPosition(odom_stamps)
+        robot_scans = self.read_robot_scans(scan_stamps)
+        self.step_counter += 1
+
         for i in range(self.number_of_robots):
             x_transform = self.x_tran(self.current_pose_x[i])
             y_transform = self.y_tran(self.current_pose_y[i])
-            radius = int(0.4 * self.mapfactor)  # 圆的半径，乘以转换到地图的尺度
-            radius_squared = radius ** 2  # 预计算半径的平方，避免开方操作
-
-            # 遍历圆形覆盖区域
+            radius = int(0.4 * self.mapfactor)
+            radius_squared = radius ** 2
             for dx in range(-radius, radius + 1):
                 for dy in range(-radius, radius + 1):
-                    if dx ** 2 + dy ** 2 <= radius_squared:  # 使用平方比较
+                    if dx ** 2 + dy ** 2 <= radius_squared:
                         covermap_x = x_transform + dx
                         covermap_y = y_transform + dy
-                        # 检查坐标是否在地图范围内
                         if 0 <= covermap_x < self.map_x and 0 <= covermap_y < self.map_y:
                             self.covermap[covermap_y, covermap_x] = 1
-
-        # 记录轨迹
-        for i in range(self.number_of_robots):
             x = self.current_pose_x[i]
             y = self.current_pose_y[i]
             if -5 <= x <= 5 and -10 <= y <= 0:
                 self.trajectories[i].append((x, y))
 
-        truncated = [False] * self.number_of_robots
-        dones = [False] * self.number_of_robots
-        info = {}
-        # 读取所有机器人的激光扫描数据
-        robot_scans = []
-        for i in range(self.number_of_robots):
-            data = None
-            scan_data = self.scan_subscriber_list[i]
-
-            while data is None:
-                rclpy.spin_once(scan_data)
-                data = scan_data.scan
-
-            scan_range = self.resize_lidar(data)
-            robot_scans.append(scan_range)
-        # 如果达到最大步数，则返回truncated为True
-        if self.step_counter + 1 >= self.MAX_STEPS:
-            truncated = [True] * self.number_of_robots
-            rewards = self.getRewards(robot_scans)
-            self.end_of_episode_functions(robot_scans)
-            # 返回数据
-            return self.handleReturnValues(robot_scans, rewards, dones, truncated, info)
-        # 检查是否有机器人达到了目标或发生了碰撞
-        collided = np.full(self.number_of_robots, False)
-        reachedGoal = np.full(self.number_of_robots, False)
-        for i in range(self.number_of_robots):
-            collided[i] = self.hasCollided(robot_scans[i], i)
-            reachedGoal[i] = self.hasReachedGoal(robot_scans[i], i)
-        # 检查是机器人都到达目标
-        if any(reachedGoal):
-            # self.logger.log('A robot has found the goal')
-            self.reached_goal_counter += 1
-            self.total_goal_counter += 1
-            # 如果是这样，快速获取基本奖励
-            rewards = self.getRewards(robot_scans)
-            # 获取到达目标的机器人的索引
-            indexes = np.nonzero(reachedGoal)[0]
-            for idx in indexes:
-                rewards[idx] += self.goalReward
-                # 将完成值设置为True，表示机器人已到达目标
-                dones[idx] = True
-            self.rewards += sum(rewards) / self.number_of_robots
-            self.end_of_episode_functions(robot_scans)
-            # 返回数据
-            return self.handleReturnValues(robot_scans, rewards, dones, truncated, info)
-        # 如果没有机器人到达目标，则检查是否机器人都发生了碰撞
-
-        # 有时机器人加速过快，它们的框架倾斜，导致传感器射线击中地面
-        # 可以调整机器人的惯性属性解决
-        if any(collided):
-            # 获取基本奖励
-            rewards = self.getRewards(robot_scans)
-            # 获取发生碰撞的机器人的索引
-            indexes = np.nonzero(collided)[0]
-            for idx in indexes:
-                rewards[idx] += self.collisionReward
-                # 将完成值设置为True，表示机器人发生碰撞
-                dones[idx] = True
-            self.end_of_episode_functions(robot_scans)
-            self.rewards += sum(rewards) / self.number_of_robots
-            # 返回数据
-            return self.handleReturnValues(robot_scans, rewards, dones, truncated, info)
-
-        # 如果没有机器人到达目标或发生碰撞，正常继续
-
-        # 对于每个机器人，获取其选择的动作并传递给gazebo
-        # TODO--动作设计有问题，存在加速过快导致机器人倾斜的问题，仿真中可以运行，实物可能存在问题
-
-        for i in range(self.number_of_robots):
-            name = 'robot' + str(i)
-
-            # 动作
-            chosen_linear_action = action[name][0]
-            chosen_angular_action = action[name][1]
-
-            # chosen_angular_action为-1到1的量
-            if chosen_linear_action == 2:
-                self.current_linear_velocity[i] += 0.02
-            if chosen_linear_action == 1:
-                self.current_linear_velocity[i] += 0.0
-            if chosen_linear_action == 0:
-                self.current_linear_velocity[i] -= 0.02
-
-            self.current_angular_velocity[i] = chosen_angular_action
-
-            cmd_vel_publisher = self.cmd_vel_publisher_list[i]
-
-            self.current_linear_velocity[i] = max(
-                min(self.current_linear_velocity[i], self.max_linear_vel), self.min_linear_vel)
-            self.current_angular_velocity[i] = max(
-                min(self.current_angular_velocity[i], self.max_angular_vel), self.min_angular_vel)
-
-            desired_vel_cmd = Twist()
-            desired_vel_cmd.linear.x = float(self.current_linear_velocity[i])
-            desired_vel_cmd.angular.z = float(self.current_angular_velocity[i])
-            # 发布动作
-            cmd_vel_publisher.cmd_vel = desired_vel_cmd
-            cmd_vel_publisher.pub_vel()
         rewards = self.getRewards(robot_scans)
         dones = [False] * self.number_of_robots
-        self.updateRobotPosition()
+        truncated = [False] * self.number_of_robots
+        collided = np.full(self.number_of_robots, False)
+        reached_goal = np.full(self.number_of_robots, False)
+        for i in range(self.number_of_robots):
+            collided[i] = self.hasCollided(robot_scans[i], i)
+            reached_goal[i] = self.hasReachedGoal(robot_scans[i], i)
 
-        # 将速度添加到观测空间的末尾
-        self.addVelocitiesToObs(robot_scans)
-        self.step_counter += 1
+        for idx in np.nonzero(reached_goal)[0]:
+            rewards[idx] += self.goalReward
+            dones[idx] = True
+        for idx in np.nonzero(collided)[0]:
+            rewards[idx] += self.collisionReward
+            dones[idx] = True
+        if any(reached_goal):
+            self.reached_goal_counter += 1
+            self.total_goal_counter += 1
+        if self.step_counter >= self.MAX_STEPS:
+            truncated = [True] * self.number_of_robots
+
         self.rewards += np.sum(rewards) / self.number_of_robots
-        return self.handleReturnValues(robot_scans, rewards, dones, truncated, info)
+        info = {
+            'goals': reached_goal.tolist(),
+            'collisions': collided.tolist(),
+        }
+        if any(dones) or any(truncated):
+            self.end_of_episode_functions(robot_scans)
+        else:
+            self.addVelocitiesToObs(robot_scans)
+        return self.handleReturnValues(
+            robot_scans, rewards, dones, truncated, info)
 
     # 重置环境
     def reset(self):
@@ -641,6 +603,10 @@ class Env():
 
         # 重置机器人位置
         self.restart_environment.reset_robots()
+        for subscriber in self.odometry_subscriber_list:
+            self.drain_subscriber(subscriber, 'odom')
+        for subscriber in self.scan_subscriber_list:
+            self.drain_subscriber(subscriber, 'scan')
         self.updateRobotPosition()
 
         # 第一次调用reset函数时，需要初始化目标实体
@@ -662,25 +628,7 @@ class Env():
         # 这段函数当前没有意义（可以将其添加到观测空间或奖励中，但这会改变仅依赖于激光雷达的整个概念）
         self.goal_distance = self.getGoalDistace()
 
-        # 从所有机器人读取激光雷达扫描数据
-        robot_scans = []
-        for i in range(self.number_of_robots):
-            data = None
-            scan_data = self.scan_subscriber_list[i]
-
-            while data is None:
-                rclpy.spin_once(scan_data)
-                # scan_data.get_logger().info("Reading data")
-                data = scan_data.scan
-            robot_scans.append(data)
-
-        # 将所有激光雷达扫描数据传递给getState函数，它会调整激光雷达数据的大小并告诉我们回合是否结束或截断
-        resized_scans = []
-        print('debug1')
-        for i in range(self.number_of_robots):
-            rscan = robot_scans[i]
-            lidar_data = self.resize_lidar(rscan)
-            resized_scans.append(lidar_data)
+        resized_scans = self.read_robot_scans()
 
         # 每个机器人的观测字典
         robot_observations = {}

@@ -30,18 +30,24 @@ class MADDPGNode(Node):
         self.evaluate = self.declare_parameter('evaluate', False).value
         num_episodes = self.declare_parameter('num_episodes', 3000).value
         max_steps = self.declare_parameter('max_steps', 500).value
-        batch_size = self.declare_parameter('batch_size', 2000).value
+        batch_size = self.declare_parameter('batch_size', 256).value
         buffer_size = self.declare_parameter(
-            'buffer_size', 1000000).value
+            'buffer_size', 200000).value
         seed = self.declare_parameter('seed', 0).value
+        actor_lr = self.declare_parameter('actor_lr', 1e-3).value
+        critic_lr = self.declare_parameter('critic_lr', 1e-3).value
+        gamma = self.declare_parameter('gamma', 0.99).value
+        tau = self.declare_parameter('tau', 0.005).value
         learning_interval = self.declare_parameter(
-            'learning_interval', 100).value
+            'learning_interval', 1).value
         gradient_updates = self.declare_parameter('gradient_updates', 1).value
         save_interval = self.declare_parameter('save_interval', 10).value
-        time_delta = self.declare_parameter('time_delta', 0.3).value
+        time_delta = self.declare_parameter('time_delta', 0.0).value
         checkpoint_dir = self.declare_parameter(
             'checkpoint_dir', 'data/models/maddpg').value
         log_dir = self.declare_parameter('log_dir', 'data/tensor').value
+        record_dir = self.declare_parameter('record_dir', 'data').value
+        image_dir = self.declare_parameter('image_dir', 'image').value
 
         if num_episodes < 1 or max_steps < 1 or batch_size < 1:
             raise ValueError(
@@ -54,6 +60,10 @@ class MADDPGNode(Node):
                 'learning_interval, gradient_updates and save_interval must be positive')
         if time_delta < 0:
             raise ValueError('time_delta must not be negative')
+        if actor_lr <= 0 or critic_lr <= 0:
+            raise ValueError('actor_lr and critic_lr must be positive')
+        if not 0 <= gamma <= 1 or not 0 <= tau <= 1:
+            raise ValueError('gamma and tau must be between 0 and 1')
 
         checkpoint_dir = os.path.abspath(os.path.expanduser(checkpoint_dir))
         np.random.seed(seed)
@@ -69,12 +79,15 @@ class MADDPGNode(Node):
             f'max steps: {max_steps}; batch size: {batch_size}; '
             f'learning interval: {learning_interval}; '
             f'gradient updates: {gradient_updates}; '
-            f'time delta: {time_delta}')
+            f'actor lr: {actor_lr}; critic lr: {critic_lr}; '
+            f'gamma: {gamma}; tau: {tau}; time delta: {time_delta}')
         if device.type == 'cuda':
             self.get_logger().info(
                 f'CUDA device: {torch.cuda.get_device_name(0)}')
 
-        env = Env(robot_number, map_number, max_steps=max_steps)
+        env = Env(
+            robot_number, map_number, max_steps=max_steps,
+            data_dir=record_dir, image_dir=image_dir)
         n_agents = env.number_of_robots
         actor_dims = env.observation_space()
         critic_dims = sum(actor_dims)
@@ -82,8 +95,8 @@ class MADDPGNode(Node):
 
         maddpg_agents = MADDPG(
             actor_dims, critic_dims, n_agents, n_actions,
-            fc1=800, fc2=600, gamma=0.8, tau=0.005,
-            alpha=1e-3, beta=1e-2, scenario='robot',
+            fc1=800, fc2=600, gamma=gamma, tau=tau,
+            alpha=actor_lr, beta=critic_lr, scenario='robot',
             chkpt_dir=checkpoint_dir, node_logger=self,
             log_dir=os.path.join(log_dir, mode))
         memory = None if self.evaluate else MultiAgentReplayBuffer(
@@ -182,13 +195,23 @@ class MADDPGNode(Node):
             'buffer_size': buffer_size,
             'learning_interval': learning_interval,
             'gradient_updates': gradient_updates,
+            'actor_lr': actor_lr,
+            'critic_lr': critic_lr,
+            'gamma': gamma,
+            'tau': tau,
             'time_delta': time_delta,
             'seed': seed,
             'device': str(device),
             'mean_reward': float(np.mean(score_history)),
+            'mean_reward_last_100': float(np.mean(score_history[-100:])),
             'mean_episode_steps': float(np.mean(episode_steps_history)),
             'success_rate': float(np.mean(np.array(goal_history) > 0)),
+            'success_rate_last_100': float(
+                np.mean(np.array(goal_history[-100:]) > 0)),
             'collision_rate': float(np.mean(np.array(collision_history) > 0)),
+            'collision_rate_last_100': float(
+                np.mean(np.array(collision_history[-100:]) > 0)),
+            'total_env_steps': total_steps,
             'learn_steps': learn_step_counter,
             'wall_time_seconds': elapsed,
             'cuda_peak_memory_bytes': (

@@ -20,6 +20,8 @@ def generate_launch_description():
         description='Number of robots to be launched')
     gui_arg = DeclareLaunchArgument(
         'gui', default_value='false', description='Start the Gazebo client')
+    seed_arg = DeclareLaunchArgument(
+        'seed', default_value='0', description='Robot spawn random seed')
 
     start_world = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -35,12 +37,14 @@ def generate_launch_description():
         launch_arguments={
             'map_number': LaunchConfiguration('map_number'),
             'robot_number': LaunchConfiguration('robot_number'),
+            'seed': LaunchConfiguration('seed'),
         }.items())
 
     return LaunchDescription([
         map_number_arg,
         robot_number_arg,
         gui_arg,
+        seed_arg,
         start_world,
         start_robots,
     ])

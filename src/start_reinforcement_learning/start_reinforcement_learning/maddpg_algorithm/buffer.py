@@ -13,9 +13,12 @@ class MultiAgentReplayBuffer:
         self.n_actions = n_actions  # 动作空间维度
 
         # 创建大小为 (mem_size, critic_dims) 的空np数组，用于存储全局状态
-        self.state_memory = np.zeros((self.mem_size, critic_dims))
-        self.new_state_memory = np.zeros((self.mem_size, critic_dims))
-        self.reward_memory = np.zeros((self.mem_size, n_agents))
+        self.state_memory = np.zeros(
+            (self.mem_size, critic_dims), dtype=np.float32)
+        self.new_state_memory = np.zeros(
+            (self.mem_size, critic_dims), dtype=np.float32)
+        self.reward_memory = np.zeros(
+            (self.mem_size, n_agents), dtype=np.float32)
         self.terminal_memory = np.zeros((self.mem_size, n_agents), dtype=bool)
 
         self.init_actor_memory()
@@ -28,11 +31,11 @@ class MultiAgentReplayBuffer:
 
         for i in range(self.n_agents):
             self.actor_state_memory.append(
-                np.zeros((self.mem_size, self.actor_dims[i])))
+                np.zeros((self.mem_size, self.actor_dims[i]), dtype=np.float32))
             self.actor_new_state_memory.append(
-                np.zeros((self.mem_size, self.actor_dims[i])))
+                np.zeros((self.mem_size, self.actor_dims[i]), dtype=np.float32))
             self.actor_action_memory.append(
-                np.zeros((self.mem_size, self.n_actions)))
+                np.zeros((self.mem_size, self.n_actions), dtype=np.float32))
 
     # 将经验存储到np数组中
     def store_transition(self, raw_obs, state, action, reward,

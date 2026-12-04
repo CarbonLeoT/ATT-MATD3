@@ -84,18 +84,18 @@ class Agent:
             state = T.tensor(
                 observation[np.newaxis, :], dtype=T.float,
                 device=self.actor.device)
-            actions = self.actor.forward(state)
-            # 生成以选择的动作为均值，方差为self.noise_std_dev的正态分布的最终动作
-            std_dev = T.full_like(actions, self.noise_std_dev)
-            action = T.normal(actions, std_dev).to(self.actor.device)
-            action = T.clamp(action, -1.0, 1.0)
-            action = action.detach().cpu().numpy()[0]
-            # actions = actions.detach().cpu().numpy()[0]
+            with T.no_grad():
+                actions = self.actor.forward(state)
+                std_dev = T.full_like(actions, self.noise_std_dev)
+                action = T.normal(actions, std_dev)
+                action = T.clamp(action, -1.0, 1.0)
+            action = action.cpu().numpy()[0]
         return action
 
     # 更新网络参数
     def update_network_parameters(self, tau=None):
-        tau = tau or self.tau
+        if tau is None:
+            tau = self.tau
 
         # 更新actor和target actor的参数
         self._soft_update_network_parameters(self.actor, self.target_actor, tau)
@@ -106,8 +106,9 @@ class Agent:
     # 软更新网络参数的辅助函数
 
     def _soft_update_network_parameters(self, src, dest, tau):
-        for param, target in zip(src.parameters(), dest.parameters()):
-            target.data.copy_(tau * param.data + (1 - tau) * target.data)
+        with T.no_grad():
+            for param, target in zip(src.parameters(), dest.parameters()):
+                target.copy_(tau * param + (1 - tau) * target)
 
     # 保存模型
     def save_models(self):

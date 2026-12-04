@@ -62,11 +62,14 @@ class CriticNetwork(nn.Module):
     # 保存模型检查点
     def save_checkpoint(self):
         os.makedirs(os.path.dirname(self.chkpt_file), exist_ok=True)
-        T.save(self.state_dict(), self.chkpt_file)
+        temporary_file = self.chkpt_file + '.tmp'
+        T.save(self.state_dict(), temporary_file)
+        os.replace(temporary_file, self.chkpt_file)
 
     # 加载模型检查点
     def load_checkpoint(self):
-        self.load_state_dict(T.load(self.chkpt_file, map_location=self.device))
+        self.load_state_dict(T.load(
+            self.chkpt_file, map_location=self.device, weights_only=True))
 
 # Actor网络定义
 
@@ -107,11 +110,14 @@ class ActorNetwork(nn.Module):
     # 保存模型检查点
     def save_checkpoint(self):
         os.makedirs(os.path.dirname(self.chkpt_file), exist_ok=True)
-        T.save(self.state_dict(), self.chkpt_file)
+        temporary_file = self.chkpt_file + '.tmp'
+        T.save(self.state_dict(), temporary_file)
+        os.replace(temporary_file, self.chkpt_file)
 
     # 加载模型检查点
     def load_checkpoint(self):
-        self.load_state_dict(T.load(self.chkpt_file, map_location=self.device))
+        self.load_state_dict(T.load(
+            self.chkpt_file, map_location=self.device, weights_only=True))
 
 # 引入注意力层
 
