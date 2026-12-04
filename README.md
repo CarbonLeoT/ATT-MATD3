@@ -26,7 +26,7 @@ source install/setup.bash
 
 ## 运行
 
-终端 1，启动地图和三台机器人；无界面服务器模式为默认：
+终端 1，启动地图和三台机器人；无界面服务器模式为默认。物理仿真不限实时倍率，雷达为 50 Hz，以加快训练：
 
 ```bash
 ros2 launch start_rl_environment main.launch.py map_number:=1 robot_number:=3
@@ -50,6 +50,16 @@ ros2 launch start_reinforcement_learning start_learning.launch.py \
 
 模型保存在 `checkpoint_dir/robot/`。每个智能体都有 Actor、Critic、目标 Actor 和目标 Critic 文件。
 
+GPU 完整训练可使用以下配置；`gradient_updates` 控制每个学习周期的梯度更新次数，`time_delta:=0.0` 关闭额外的人为等待：
+
+```bash
+ros2 launch start_reinforcement_learning start_learning.launch.py \
+  map_number:=1 robot_number:=3 num_episodes:=3000 max_steps:=500 \
+  batch_size:=8192 buffer_size:=200000 learning_interval:=10 \
+  gradient_updates:=4 save_interval:=50 time_delta:=0.0 \
+  checkpoint_dir:=data/models/full_3000 log_dir:=data/tensor/full_3000
+```
+
 启动独立评测前重新启动仿真，然后运行：
 
 ```bash
@@ -58,7 +68,7 @@ ros2 launch start_reinforcement_learning start_learning.launch.py \
   checkpoint_dir:=data/models/smoke log_dir:=data/tensor/smoke
 ```
 
-评测模式关闭动作探索、跳过经验池和梯度更新，并从上述目录加载模型。训练与评测均支持 `seed` 参数，默认值为 0。
+评测模式关闭动作探索、跳过经验池和梯度更新，并从上述目录加载模型。训练与评测均支持 `seed` 参数，默认值为 0。每次运行会在 `log_dir/training/` 或 `log_dir/evaluation/` 下写入 `summary.json`，包含平均奖励、成功率、碰撞率、平均步数、梯度更新次数、耗时和 CUDA 显存峰值。
 
 训练输出包括 `data/tensor/` 下的 TensorBoard 事件、`data/simulation_records.xlsx` 和 `image/` 下的轨迹图。查看曲线：
 

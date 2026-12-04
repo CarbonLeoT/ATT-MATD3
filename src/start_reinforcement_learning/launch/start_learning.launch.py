@@ -15,6 +15,7 @@ def generate_launch_description():
         'buffer_size': '1000000',
         'seed': '0',
         'learning_interval': '100',
+        'gradient_updates': '1',
         'save_interval': '10',
         'time_delta': '0.3',
         'checkpoint_dir': 'data/models/maddpg',

@@ -1,3 +1,4 @@
+import json
 import os
 import time
 
@@ -35,6 +36,7 @@ class MADDPGNode(Node):
         seed = self.declare_parameter('seed', 0).value
         learning_interval = self.declare_parameter(
             'learning_interval', 100).value
+        gradient_updates = self.declare_parameter('gradient_updates', 1).value
         save_interval = self.declare_parameter('save_interval', 10).value
         time_delta = self.declare_parameter('time_delta', 0.3).value
         checkpoint_dir = self.declare_parameter(
@@ -47,9 +49,11 @@ class MADDPGNode(Node):
         if buffer_size < batch_size:
             raise ValueError(
                 'buffer_size must be greater than or equal to batch_size')
-        if learning_interval < 1 or save_interval < 1:
+        if learning_interval < 1 or gradient_updates < 1 or save_interval < 1:
             raise ValueError(
-                'learning_interval and save_interval must be positive')
+                'learning_interval, gradient_updates and save_interval must be positive')
+        if time_delta < 0:
+            raise ValueError('time_delta must not be negative')
 
         checkpoint_dir = os.path.abspath(os.path.expanduser(checkpoint_dir))
         np.random.seed(seed)
@@ -62,7 +66,10 @@ class MADDPGNode(Node):
         self.get_logger().info(
             f'Mode: {mode}; map: {map_number}; robots: {robot_number}; '
             f'device: {device}; episodes: {num_episodes}; '
-            f'max steps: {max_steps}')
+            f'max steps: {max_steps}; batch size: {batch_size}; '
+            f'learning interval: {learning_interval}; '
+            f'gradient updates: {gradient_updates}; '
+            f'time delta: {time_delta}')
         if device.type == 'cuda':
             self.get_logger().info(
                 f'CUDA device: {torch.cuda.get_device_name(0)}')
@@ -89,8 +96,12 @@ class MADDPGNode(Node):
 
         total_steps = 0
         score_history = []
+        episode_steps_history = []
+        goal_history = []
+        collision_history = []
         learn_step_counter = 0
         update_actor_interval = 1
+        started_at = time.perf_counter()
 
         for episode in range(num_episodes):
             self.gazebo_control.unpause_gazebo()
@@ -120,10 +131,11 @@ class MADDPGNode(Node):
                         list_obs_, state_, list_done)
                     if total_steps % learning_interval == 0:
                         self.gazebo_control.pause_gazebo()
-                        if maddpg_agents.learn(
-                                memory, learn_step_counter,
-                                update_actor_interval) != 0:
-                            learn_step_counter += 1
+                        for _ in range(gradient_updates):
+                            if maddpg_agents.learn(
+                                    memory, learn_step_counter,
+                                    update_actor_interval) != 0:
+                                learn_step_counter += 1
                         self.gazebo_control.unpause_gazebo()
 
                 obs = obs_
@@ -134,14 +146,23 @@ class MADDPGNode(Node):
                 time.sleep(time_delta)
 
             mean_reward = score / robot_number
+            episode_goals = env.goals
+            episode_collisions = env.collisions
             self.writer.add_scalar('reward', mean_reward, episode)
             self.writer.add_scalar('episode_steps', episode_step, episode)
+            self.writer.add_scalar('goals', episode_goals, episode)
+            self.writer.add_scalar('collisions', episode_collisions, episode)
             score_history.append(mean_reward)
+            episode_steps_history.append(episode_step)
+            goal_history.append(episode_goals)
+            collision_history.append(episode_collisions)
             avg_score = np.mean(score_history[-10:])
             self.get_logger().info(
                 f'{mode} episode {episode + 1}/{num_episodes}: '
                 f'reward {mean_reward:.3f}, average {avg_score:.3f}, '
-                f'steps {episode_step}, learn steps {learn_step_counter}')
+                f'steps {episode_step}, goals {episode_goals}, '
+                f'collisions {episode_collisions}, '
+                f'learn steps {learn_step_counter}')
 
             if not self.evaluate and (
                     (episode + 1) % save_interval == 0
@@ -151,8 +172,40 @@ class MADDPGNode(Node):
                     'Saved checkpoints to '
                     f'{os.path.join(checkpoint_dir, "robot")}')
 
+        elapsed = time.perf_counter() - started_at
+        summary = {
+            'mode': mode,
+            'algorithm': 'MADDPG',
+            'episodes': num_episodes,
+            'max_steps': max_steps,
+            'batch_size': batch_size,
+            'buffer_size': buffer_size,
+            'learning_interval': learning_interval,
+            'gradient_updates': gradient_updates,
+            'time_delta': time_delta,
+            'seed': seed,
+            'device': str(device),
+            'mean_reward': float(np.mean(score_history)),
+            'mean_episode_steps': float(np.mean(episode_steps_history)),
+            'success_rate': float(np.mean(np.array(goal_history) > 0)),
+            'collision_rate': float(np.mean(np.array(collision_history) > 0)),
+            'learn_steps': learn_step_counter,
+            'wall_time_seconds': elapsed,
+            'cuda_peak_memory_bytes': (
+                torch.cuda.max_memory_allocated() if device.type == 'cuda' else 0),
+        }
+        summary_path = os.path.join(log_dir, mode, 'summary.json')
+        with open(summary_path, 'w', encoding='utf-8') as summary_file:
+            json.dump(summary, summary_file, indent=2)
+            summary_file.write('\n')
         self.writer.flush()
         self.writer.close()
+        self.get_logger().info(
+            f'{mode.capitalize()} summary: mean reward {summary["mean_reward"]:.3f}, '
+            f'success rate {summary["success_rate"]:.3f}, '
+            f'collision rate {summary["collision_rate"]:.3f}, '
+            f'mean steps {summary["mean_episode_steps"]:.1f}, '
+            f'elapsed {elapsed:.1f}s')
         self.get_logger().info(f'{mode.capitalize()} completed')
 
 

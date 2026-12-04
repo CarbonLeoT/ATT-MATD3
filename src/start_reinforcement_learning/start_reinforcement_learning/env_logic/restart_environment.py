@@ -256,7 +256,7 @@ class RestartEnvironment():
             name = 'my_bot' + str(i)
             set_bots.send_request(name, self.map_safe_spots[i])
         # Then move them back to there starting position
-        time.sleep(1)
+        time.sleep(0.1)
         for i in range(self.number_of_robots):
             name = 'my_bot' + str(i)
             set_bots.send_request(name, self.selected_robot_poses[i])

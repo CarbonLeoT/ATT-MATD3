@@ -196,7 +196,7 @@ class Env():
             desired_vel_cmd.angular.z = float(0)
             cmd_vel_publisher.cmd_vel = desired_vel_cmd
             cmd_vel_publisher.pub_vel()
-        time.sleep(1)
+        time.sleep(0.1)
 
     # 检查给定的扫描是否显示碰撞
     def hasCollided(self, scan_range, robot_number):
@@ -550,14 +550,10 @@ class Env():
         height = self.map_y
         width = self.map_x
         # 创建一个新图像，模式为'RGB'
-        img = Image.new('RGB', (width, height), "white")  # 背景设为白色
-        pixels = img.load()
-        for y in range(height):
-            for x in range(width):
-                if self.covermap[y][x] == 1:
-                    pixels[x, y] = (122, 203, 196)  # 设置已覆盖的区域
-                else:
-                    pixels[x, y] = (246, 251, 239)  # 设置未覆盖的区域
+        pixels = np.empty((height, width, 3), dtype=np.uint8)
+        pixels[:] = (246, 251, 239)
+        pixels[self.covermap == 1] = (122, 203, 196)
+        img = Image.fromarray(pixels)
 
         draw = ImageDraw.Draw(img)
 
